@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
 	useReactTable,
@@ -8,15 +8,24 @@ import {
 	flexRender,
 } from '@tanstack/react-table';
 
+const SOURCE_COL = '_source_file';
+
 export default function MergedXlsxTable() {
 	const [data, setData] = useState([]);
 	const [sorting, setSorting] = useState([]);
 	const [columnFilters, setColumnFilters] = useState([]);
 
-	const handleFiles = useCallback((files) => {
-		const readers = [];
-		const mergedRows = [];
+	const headerSignatureRef = useRef(null);
+	const rowHashSetRef = useRef(new Set());
 
+	const normalizeHeaders = (headers) => headers.map((h) => h.trim()).sort();
+
+	const getRowHash = (row, headers, filename) => {
+		const orderedValues = headers.map((h) => row[h] ?? '');
+		return JSON.stringify([...orderedValues, filename]);
+	};
+
+	const handleFiles = useCallback((files) => {
 		Array.from(files).forEach((file) => {
 			if (!file.name.endsWith('.xlsx')) return;
 
@@ -27,14 +36,46 @@ export default function MergedXlsxTable() {
 				const sheet = workbook.Sheets[workbook.SheetNames[0]];
 				const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
 
-				mergedRows.push(...rows);
+				if (rows.length === 0) return;
 
-				if (mergedRows.length > 0) {
-					setData((prev) => [...prev, ...rows]);
+				const headers = Object.keys(rows[0]);
+				const normalized = normalizeHeaders(headers);
+
+				// First file sets the schema
+				if (!headerSignatureRef.current) {
+					headerSignatureRef.current = normalized;
+				} else {
+					const mismatch =
+						normalized.length !== headerSignatureRef.current.length ||
+						!normalized.every((h, i) => h === headerSignatureRef.current[i]);
+
+					if (mismatch) {
+						console.warn(`Rejected ${file.name}: header mismatch`);
+						return;
+					}
+				}
+
+				const acceptedRows = [];
+
+				rows.forEach((row) => {
+					const rowWithSource = {
+						...row,
+						[SOURCE_COL]: file.name,
+					};
+
+					const hash = getRowHash(row, headerSignatureRef.current, file.name);
+
+					if (rowHashSetRef.current.has(hash)) return;
+
+					rowHashSetRef.current.add(hash);
+					acceptedRows.push(rowWithSource);
+				});
+
+				if (acceptedRows.length > 0) {
+					setData((prev) => [...prev, ...acceptedRows]);
 				}
 			};
 
-			readers.push(reader);
 			reader.readAsArrayBuffer(file);
 		});
 	}, []);
