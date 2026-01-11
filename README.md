@@ -42,7 +42,7 @@ The application does **not** exfiltrate, sync, or back up data.
 
 This architecture minimizes the risk of unauthorized disclosure of PHI.
 
-## Security Transparency
+### Security Transparency
 
 All source code is public and auditable.
 
